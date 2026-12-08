@@ -1,0 +1,71 @@
+* { box-sizing: border-box; }
+html { background: light-dark(#e6e7e8, #050506); }
+body { margin: 0; color: var(--ink); background: transparent; -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; }
+button, a, input { -webkit-tap-highlight-color: transparent; }
+button { color: inherit; }
+button:not(:disabled), a, input[type="range"], input[type="checkbox"] { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, p { margin: 0; }
+button { border: 0; background: none; }
+svg { display: block; }
+::selection { background: var(--accent); color: white; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+#app { min-height: 100dvh; }
+.app-shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--bg);
+}
+.app-main { height: 100dvh; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.app-main::-webkit-scrollbar { display: none; }
+.page {
+  min-height: 100%;
+  padding: 0 20px calc(104px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+}
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 68px;
+  padding-top: env(safe-area-inset-top);
+}
+.page-title { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.7px; }
+.eyebrow { color: var(--ink-soft); font-size: 10px; font-weight: 600; letter-spacing: 1.8px; text-transform: uppercase; }
+.muted { color: var(--ink-soft); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+
+.page-enter-active, .page-leave-active { transition: opacity .18s ease, transform .22s var(--ease); }
+.page-enter-from { opacity: 0; transform: translateY(5px); }
+.page-leave-to { opacity: 0; }
+.page-leave-active { position: absolute; inset: 0; pointer-events: none; }
+
+@media (min-width: 600px) {
+  #app { padding: 18px 0; }
+  .app-shell {
+    width: 430px;
+    min-height: 0;
+    height: min(900px, calc(100dvh - 36px));
+    border: 1px solid var(--line);
+    border-radius: 32px;
+    box-shadow: var(--shadow-lg);
+  }
+  .app-main, .page { min-height: 100%; height: 100%; }
+  .app-main { overflow-y: auto; scrollbar-width: none; }
+  .app-main::-webkit-scrollbar { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active, .page-leave-active { transition: opacity .01ms; transform: none; }
+}
+
+@media (forced-colors: active) {
+  .card, .list-row, .icon-button { border: 1px solid CanvasText; }
+}

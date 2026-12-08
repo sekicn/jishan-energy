@@ -1,0 +1,41 @@
+{
+  "name": "jishan-energy",
+  "version": "1.0.0",
+  "description": "Immersive 3D EV charging management built with Vue 3, Three.js and Express",
+  "keywords": [
+    "vue3",
+    "threejs",
+    "ev-charging",
+    "energy-management",
+    "mobile-web"
+  ],
+  "author": "sekicn",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sekicn/jishan-energy.git"
+  },
+  "homepage": "https://github.com/sekicn/jishan-energy#readme",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:client": "vite --host 0.0.0.0",
+    "dev:server": "node --watch server/index.js",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "lucide-vue-next": "^0.468.0",
+    "three": "^0.174.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "concurrently": "^9.1.2",
+    "vite": "^6.1.0"
+  }
+}
