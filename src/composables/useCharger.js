@@ -33,7 +33,9 @@ function stopPolling() {
 }
 
 async function run(action) {
-  if (state.busy) return state.data
+  if (state.busy) {
+    throw Object.assign(new Error('设备正在同步，请稍后再试'), { skipped: true })
+  }
   state.busy = true
   state.error = ''
   try {
