@@ -11,7 +11,8 @@ const { state, control, setLimit } = useCharger()
 const localLimit = ref(props.data.state.limit)
 watch(() => props.data.state.limit, (value) => { localLimit.value = value })
 const charging = computed(() => props.data.state.status === 'charging')
-const unavailable = computed(() => ['idle', 'complete'].includes(props.data.state.status))
+const reachedLimit = computed(() => props.data.state.soc >= props.data.state.limit)
+const unavailable = computed(() => !charging.value && (props.data.state.status === 'idle' || reachedLimit.value))
 const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 const scheduleText = computed(() => {
   const schedule = props.data.schedule
@@ -65,7 +66,7 @@ async function updateLimit() {
 
   <section class="limit-card card">
     <div class="card-title-row"><div><CircleGauge :size="17" /><h2>充电上限</h2></div><strong class="limit-value">{{ localLimit }}%</strong></div>
-    <input v-model.number="localLimit" type="range" min="50" max="100" step="5" aria-label="充电上限百分比" @change="updateLimit" />
+    <input v-model.number="localLimit" type="range" min="50" max="100" step="5" aria-label="充电上限百分比" :disabled="state.busy" @change="updateLimit" />
     <div class="range-labels"><span>50%</span><span>日常 80%</span><span>长途 100%</span></div>
   </section>
 

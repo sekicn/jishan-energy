@@ -1,52 +1,159 @@
 import { createInitialSession, createInitialState, device, history, initialSchedule, tariffs } from './data.js'
 
-const state = createInitialState()
+let state = createInitialState()
 let session = createInitialSession()
 let schedule = { ...initialSchedule, weekdays: [...initialSchedule.weekdays] }
+let scheduleHoldWindowId = null
+let clockMs = null
+
+function now() {
+  return clockMs == null ? Date.now() : clockMs
+}
+
+function nowDate() {
+  return new Date(now())
+}
 
 function currentTariff() {
-  const hour = new Date().getHours()
+  const hour = nowDate().getHours()
   return tariffs.find((period) => hour >= period.start && hour < period.end) || tariffs[0]
 }
 
+function cloneSchedule(value = schedule) {
+  return { ...value, weekdays: [...value.weekdays] }
+}
+
 function resetSession() {
-  session = { id: `session-${Date.now()}`, startedAt: null, energy: 0, cost: 0 }
+  session = { id: `session-${now()}`, startedAt: null, stoppedAt: null, scheduled: false, energy: 0, cost: 0 }
+}
+
+function freezeElapsed() {
+  if (!session.startedAt || session.stoppedAt) return
+  session.stoppedAt = nowDate().toISOString()
+}
+
+function resumeElapsed() {
+  if (!session.startedAt) {
+    session.startedAt = nowDate().toISOString()
+    session.stoppedAt = null
+    return
+  }
+  if (!session.stoppedAt) return
+  const paused = Math.max(0, now() - new Date(session.stoppedAt).getTime())
+  session.startedAt = new Date(new Date(session.startedAt).getTime() + paused).toISOString()
+  session.stoppedAt = null
+}
+
+function chargeTarget() {
+  return session.scheduled ? Math.min(state.limit, schedule.targetSoc) : state.limit
+}
+
+function pad(value) {
+  return String(value).padStart(2, '0')
+}
+
+function scheduleWindowEnd(start) {
+  if (!schedule.offPeakOnly) return new Date(start.getTime() + 24 * 60 * 60 * 1000)
+  const end = new Date(start)
+  const minutes = start.getHours() * 60 + start.getMinutes()
+  if (minutes < 7 * 60) {
+    end.setHours(7, 0, 0, 0)
+    return end
+  }
+  end.setDate(end.getDate() + 1)
+  end.setHours(7, 0, 0, 0)
+  return end
+}
+
+function getActiveScheduleWindow(date = nowDate()) {
+  if (!schedule.enabled) return null
+  for (const offset of [0, -1]) {
+    const start = new Date(date)
+    start.setDate(start.getDate() + offset)
+    const [hours, minutes] = schedule.startTime.split(':').map(Number)
+    start.setHours(hours, minutes, 0, 0)
+    if (start > date || !schedule.weekdays.includes(start.getDay())) continue
+    const end = scheduleWindowEnd(start)
+    if (date < end) {
+      return {
+        id: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}T${schedule.startTime}`,
+        start,
+        end
+      }
+    }
+  }
+  return null
+}
+
+function holdCurrentScheduleWindow() {
+  const window = getActiveScheduleWindow()
+  if (window) scheduleHoldWindowId = window.id
+}
+
+function markReadyIfBelowLimit() {
+  if (state.plugged && state.status === 'complete' && state.soc < state.limit) {
+    state.status = 'connected'
+  }
+}
+
+function completeCharging() {
+  state.status = 'complete'
+  state.power = 0
+  freezeElapsed()
+  holdCurrentScheduleWindow()
+}
+
+function maybeStartScheduledCharge() {
+  const window = getActiveScheduleWindow()
+  if (!window || scheduleHoldWindowId === window.id) return
+  if (!state.plugged || state.status === 'charging') return
+  if (schedule.offPeakOnly && currentTariff().type !== 'valley') return
+  const target = Math.min(state.limit, schedule.targetSoc)
+  if (state.soc >= target) {
+    scheduleHoldWindowId = window.id
+    return
+  }
+  state.status = 'charging'
+  session.scheduled = true
+  resumeElapsed()
 }
 
 function advance() {
-  const now = Date.now()
-  const hours = Math.max(0, Math.min((now - state.lastTick) / 3600000, .05))
-  state.lastTick = now
+  const current = now()
+  const hours = Math.max(0, Math.min((current - state.lastTick) / 3600000, .05))
+  state.lastTick = current
+  maybeStartScheduledCharge()
   const tariff = currentTariff()
   if (state.status === 'charging' && state.plugged) {
-    state.power = Number((7.04 + Math.sin(now / 4300) * .09 + Math.sin(now / 1700) * .025).toFixed(2))
+    if (!session.startedAt) resumeElapsed()
+    state.power = Number((7.04 + Math.sin(current / 4300) * .09 + Math.sin(current / 1700) * .025).toFixed(2))
     const addedEnergy = state.power * hours
     session.energy += addedEnergy
     session.cost += addedEnergy * tariff.price
-    state.soc = Math.min(state.limit, state.soc + addedEnergy / 60 * 100)
-    state.temperature = 32.2 + Math.sin(now / 15000) * .5
-    if (state.soc >= state.limit) {
-      state.status = 'complete'
-      state.power = 0
-    }
+    const target = chargeTarget()
+    state.soc = Math.min(target, state.soc + addedEnergy / 60 * 100)
+    state.temperature = 32.2 + Math.sin(current / 15000) * .5
+    if (state.soc >= target) completeCharging()
   } else {
     state.power = 0
-    state.temperature = 24.8 + Math.sin(now / 18000) * .25
+    state.temperature = 24.8 + Math.sin(current / 18000) * .25
+    if (state.status !== 'charging') freezeElapsed()
   }
-  state.voltage = state.status === 'charging' ? Number((220.1 + Math.sin(now / 5200) * .7).toFixed(1)) : 0
+  state.voltage = state.status === 'charging' ? Number((220.1 + Math.sin(current / 5200) * .7).toFixed(1)) : 0
   state.current = state.status === 'charging' ? Number((state.power * 1000 / state.voltage).toFixed(1)) : 0
 }
 
 export function getSnapshot() {
   advance()
   const tariff = currentTariff()
-  const remainingEnergy = Math.max(0, (state.limit - state.soc) * .6)
+  const remainingEnergy = Math.max(0, (chargeTarget() - state.soc) * .6)
   const remainingHours = state.status === 'charging' && state.power > 0 ? remainingEnergy / state.power : 0
-  const elapsedMinutes = session.startedAt ? Math.max(0, (Date.now() - new Date(session.startedAt).getTime()) / 60000) : 0
+  const elapsedEnd = session.stoppedAt ? new Date(session.stoppedAt).getTime() : now()
+  const elapsedMinutes = session.startedAt ? Math.max(0, (elapsedEnd - new Date(session.startedAt).getTime()) / 60000) : 0
   const valleyActive = tariff.type === 'valley'
   return {
     simulated: true,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowDate().toISOString(),
     device,
     state: {
       online: state.online,
@@ -74,13 +181,14 @@ export function getSnapshot() {
       nextValley: valleyActive ? '当前为谷电时段' : '今日 23:00 开始',
       periods: tariffs
     },
-    schedule: { ...schedule, weekdays: [...schedule.weekdays] }
+    schedule: cloneSchedule()
   }
 }
 
 export function setDemoState(value) {
   const allowed = ['unplugged', 'connected', 'charging', 'complete']
   if (!allowed.includes(value)) throw Object.assign(new Error('未知的演示状态'), { status: 400 })
+  holdCurrentScheduleWindow()
   if (value === 'unplugged') {
     state.plugged = false
     state.status = 'idle'
@@ -90,10 +198,15 @@ export function setDemoState(value) {
     state.plugged = true
     state.status = value === 'connected' ? 'connected' : value
     if (value === 'charging') {
-      if (state.soc >= state.limit) state.soc = 68
-      if (!session.startedAt) session.startedAt = new Date().toISOString()
+      if (state.soc >= state.limit) state.soc = Math.max(0, Math.min(68, state.limit - 1))
+      session.scheduled = false
+      resumeElapsed()
     }
-    if (value === 'complete') state.soc = state.limit
+    if (value === 'complete') {
+      state.soc = state.limit
+      freezeElapsed()
+    }
+    if (value === 'connected') freezeElapsed()
   }
   advance()
   return getSnapshot()
@@ -102,13 +215,16 @@ export function setDemoState(value) {
 export function control(action) {
   if (action === 'start') {
     if (!state.plugged) throw Object.assign(new Error('请先插入充电枪，再开始充电'), { status: 409 })
-    if (state.status === 'complete' || state.soc >= state.limit) throw Object.assign(new Error('已达到充电上限，无需继续充电'), { status: 409 })
+    if (state.soc >= state.limit) throw Object.assign(new Error('已达到充电上限，无需继续充电'), { status: 409 })
     if (state.status === 'charging') throw Object.assign(new Error('充电桩已在充电中'), { status: 409 })
     state.status = 'charging'
-    if (!session.startedAt) session.startedAt = new Date().toISOString()
+    session.scheduled = false
+    resumeElapsed()
   } else if (action === 'stop') {
     if (state.status !== 'charging') throw Object.assign(new Error('当前没有进行中的充电任务'), { status: 409 })
     state.status = 'connected'
+    freezeElapsed()
+    holdCurrentScheduleWindow()
   } else {
     throw Object.assign(new Error('不支持的充电操作'), { status: 400 })
   }
@@ -118,8 +234,8 @@ export function control(action) {
 export function setChargeLimit(limit) {
   if (!Number.isInteger(limit) || limit < 50 || limit > 100) throw Object.assign(new Error('充电上限需为 50% 至 100% 的整数'), { status: 400 })
   state.limit = limit
-  schedule.targetSoc = limit
-  if (state.soc >= limit && state.status === 'charging') state.status = 'complete'
+  if (state.soc >= chargeTarget() && (state.status === 'charging' || state.status === 'connected')) completeCharging()
+  else markReadyIfBelowLimit()
   return getSnapshot()
 }
 
@@ -134,12 +250,13 @@ export function setSchedule(value) {
     throw Object.assign(new Error('定时充电参数无效'), { status: 400 })
   }
   schedule = { enabled: value.enabled, startTime: value.startTime, weekdays: [...new Set(value.weekdays)].sort(), targetSoc: value.targetSoc, offPeakOnly: value.offPeakOnly }
+  scheduleHoldWindowId = null
   return getSnapshot()
 }
 
 export function getHistory(range) {
   if (!['week', 'month'].includes(range)) throw Object.assign(new Error('统计范围仅支持 week 或 month'), { status: 400 })
-  const start = new Date()
+  const start = nowDate()
   start.setHours(0, 0, 0, 0)
   start.setDate(start.getDate() - (range === 'week' ? 6 : 29))
   const records = history.filter((record) => new Date(record.startedAt) >= start)
@@ -160,4 +277,17 @@ export function getHistory(range) {
       carbonReduction: Number((energy * .52).toFixed(1))
     }
   }
+}
+
+export function setClockForTests(ms) {
+  clockMs = ms
+}
+
+export function resetSimulatorForTests() {
+  clockMs = null
+  state = createInitialState()
+  state.lastTick = now()
+  session = { ...createInitialSession(), stoppedAt: null, scheduled: false }
+  schedule = cloneSchedule(initialSchedule)
+  scheduleHoldWindowId = null
 }
